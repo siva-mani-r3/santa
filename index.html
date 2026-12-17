@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Secret Santa 🎅</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: linear-gradient(135deg, #1a472a 0%, #0d2818 100%);
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 20px;
+      padding: 32px 24px;
+      width: 100%;
+      max-width: 420px;
+      text-align: center;
+      box-shadow: 0 20px 40px rgba(0, 0, 0, 0.35);
+    }
+    h1 { font-size: 2rem; margin-bottom: 8px; }
+    p.subtitle { color: #cbd5e1; font-size: 0.95rem; margin-bottom: 24px; }
+    select, textarea, button {
+      width: 100%;
+      padding: 14px 16px;
+      border-radius: 12px;
+      border: none;
+      font-size: 1rem;
+      margin-bottom: 14px;
+    }
+    select, textarea {
+      background: rgba(255, 255, 255, 0.95);
+      color: #1e293b;
+    }
+    textarea { min-height: 140px; resize: vertical; }
+    button {
+      background: #e11d48;
+      color: #fff;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.1s, background 0.2s;
+    }
+    button:hover { background: #be123c; }
+    button:active { transform: scale(0.98); }
+    button:disabled { background: #64748b; cursor: not-allowed; }
+    .result-box {
+      display: none;
+      margin-top: 20px;
+      padding: 20px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      border-radius: 14px;
+    }
+    .result-box .label { font-size: 0.9rem; color: #cbd5e1; margin-bottom: 6px; }
+    .result-box .match { font-size: 1.8rem; font-weight: 700; color: #fde047; }
+    .status { font-size: 0.85rem; color: #fca5a5; margin-top: 8px; min-height: 20px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>🎅 Secret Santa</h1>
+    <p class="subtitle" id="subtitle">Select your name to reveal your match</p>
+
+    <!-- Participant View -->
+    <div id="participant-view">
+      <select id="name-select">
+        <option value="">Loading participants...</option>
+      </select>
+      <button id="reveal-btn" disabled>Reveal My Secret Santa 🎁</button>
+
+      <div class="result-box" id="result-box">
+        <div class="label">You are Secret Santa for:</div>
+        <div class="match" id="match-name"></div>
+      </div>
+    </div>
+
+    <!-- Organizer Setup View (open with ?admin=true) -->
+    <div id="admin-view" class="hidden">
+      <textarea id="names-input" placeholder="Enter 10 names, one per line..."></textarea>
+      <button id="setup-btn">Shuffle & Save to Database</button>
+    </div>
+
+    <div class="status" id="status-msg"></div>
+  </div>
+
+  <script>
+    // 1. Replace this with your Firebase Realtime Database URL (no trailing slash)
+    const FIREBASE_DB_URL = "https://secret-santa-2026-247c2-default-rtdb.firebaseio.com";
+    const DB_ENDPOINT = `${FIREBASE_DB_URL}/secretSanta.json`;
+
+    const isAdmin = new URLSearchParams(window.location.search).get("admin") === "true";
+    const participantView = document.getElementById("participant-view");
+    const adminView = document.getElementById("admin-view");
+    const nameSelect = document.getElementById("name-select");
+    const revealBtn = document.getElementById("reveal-btn");
+    const resultBox = document.getElementById("result-box");
+    const matchNameEl = document.getElementById("match-name");
+    const statusMsg = document.getElementById("status-msg");
+    const subtitle = document.getElementById("subtitle");
+
+    let participants = {};
+
+    if (isAdmin) {
+      participantView.classList.add("hidden");
+      adminView.classList.remove("hidden");
+      subtitle.textContent = "Organizer Setup: Enter names & shuffle";
+    } else {
+      loadParticipants();
+    }
+
+    async function loadParticipants() {
+      try {
+        const res = await fetch(DB_ENDPOINT);
+        const data = await res.json();
+        participants = data || {};
+        renderDropdown();
+      } catch (err) {
+        statusMsg.textContent = "Failed to load data. Check your Firebase URL.";
+      }
+    }
+
+    function renderDropdown() {
+      nameSelect.innerHTML = '<option value="">-- Choose your name --</option>';
+      const keys = Object.keys(participants);
+
+      if (keys.length === 0) {
+        nameSelect.innerHTML = '<option value="">No participants yet</option>';
+        return;
+      }
+
+      keys.forEach((key) => {
+        const p = participants[key];
+        const opt = document.createElement("option");
+        opt.value = key;
+        opt.textContent = p.revealed ? `${p.name} (Already Revealed)` : p.name;
+        opt.disabled = p.revealed;
+        nameSelect.appendChild(opt);
+      });
+    }
+
+    nameSelect.addEventListener("change", () => {
+      revealBtn.disabled = !nameSelect.value;
+      resultBox.style.display = "none";
+      statusMsg.textContent = "";
+    });
+
+    revealBtn.addEventListener("click", async () => {
+      const key = nameSelect.value;
+      if (!key || !participants[key]) return;
+
+      revealBtn.disabled = true;
+      statusMsg.textContent = "Revealing...";
+
+      try {
+        // Re-check latest state in DB to prevent two people claiming at the same time
+        const checkRes = await fetch(`${FIREBASE_DB_URL}/secretSanta/${key}.json`);
+        const latest = await checkRes.json();
+
+        if (latest.revealed) {
+          statusMsg.textContent = "This name was already revealed!";
+          await loadParticipants();
+          return;
+        }
+
+        // Mark as revealed in Firebase
+        await fetch(`${FIREBASE_DB_URL}/secretSanta/${key}.json`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ revealed: true }),
+        });
+
+        matchNameEl.textContent = latest.assignedTo;
+        resultBox.style.display = "block";
+        statusMsg.textContent = "";
+        await loadParticipants();
+      } catch (err) {
+        statusMsg.textContent = "Error saving to database. Try again.";
+        revealBtn.disabled = false;
+      }
+    });
+
+    // Organizer: Shuffle into a single closed loop so no one gets themselves
+    document.getElementById("setup-btn").addEventListener("click", async () => {
+      const raw = document.getElementById("names-input").value;
+      const names = raw.split("\n").map((n) => n.trim()).filter(Boolean);
+
+      if (names.length < 2) {
+        statusMsg.textContent = "Please enter at least 2 names.";
+        return;
+      }
+
+      // Fisher-Yates shuffle
+      const shuffled = [...names];
+      for (let i = shuffled.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+      }
+
+      const payload = {};
+      shuffled.forEach((name, idx) => {
+        const nextName = shuffled[(idx + 1) % shuffled.length];
+        const key = `p_${idx}`;
+        payload[key] = {
+          name,
+          assignedTo: nextName,
+          revealed: false,
+        };
+      });
+
+      statusMsg.textContent = "Saving to Firebase...";
+      try {
+        await fetch(DB_ENDPOINT, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        statusMsg.textContent = "Saved! Remove ?admin=true from the URL before sharing.";
+      } catch (err) {
+        statusMsg.textContent = "Failed to save. Check your Firebase URL and rules.";
+      }
+    });
+  </script>
+</body>
+</html>
